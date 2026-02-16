@@ -5,7 +5,8 @@ import { useAnimate } from 'framer-motion';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { cssTransition, toast, ToastContainer } from 'react-toastify';
 import { useMessageParser, usePromptEnhancer, useShortcuts, useSnapScroll } from '~/lib/hooks';
-import { useChatHistory, chatId } from '~/lib/persistence';
+import { useChatHistory, chatId, db as chatDb } from '~/lib/persistence';
+import { getNextId } from '~/lib/persistence/db';
 import { chatStore } from '~/lib/stores/chat';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { errorFeedbackStore } from '~/lib/stores/error-feedback';
@@ -76,6 +77,14 @@ export const ChatImpl = memo(({ initialMessages, storeMessageHistory }: ChatProp
   const currentChatId = useStore(chatId);
 
   const [animationScope, animate] = useAnimate();
+
+  useEffect(() => {
+    if (!currentChatId && chatDb) {
+      getNextId(chatDb).then(nextId => {
+        chatId.set(nextId);
+      });
+    }
+  }, [currentChatId]);
 
   const chatBody = useMemo(() => ({ conversationId: currentChatId }), [currentChatId]);
 

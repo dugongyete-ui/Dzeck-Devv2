@@ -3,8 +3,49 @@ import { MAX_RESPONSE_SEGMENTS, MAX_TOKENS } from '~/lib/.server/llm/constants';
 import { CONTINUE_PROMPT } from '~/lib/.server/llm/prompts';
 import { streamText, type Messages, type StreamingOptions } from '~/lib/.server/llm/stream-text';
 import SwitchableStream from '~/lib/.server/llm/switchable-stream';
+import pg from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { eq } from 'drizzle-orm';
+import { conversationMappings } from '../../shared/models/auth';
 
-const kimiConversationMap = new Map<string, string>();
+const pool = new pg.Pool({
+  connectionString: process.env.DATABASE_URL,
+});
+const db = drizzle(pool);
+
+async function getKimiConversationId(clientChatId: string): Promise<string | undefined> {
+  try {
+    const [mapping] = await db
+      .select()
+      .from(conversationMappings)
+      .where(eq(conversationMappings.clientChatId, clientChatId));
+    return mapping?.kimiConversationId;
+  } catch (e) {
+    console.error('[dzeck.dev] DB read error:', e);
+    return undefined;
+  }
+}
+
+async function storeKimiConversationId(clientChatId: string, kimiConvId: string): Promise<void> {
+  try {
+    await db
+      .insert(conversationMappings)
+      .values({
+        clientChatId,
+        kimiConversationId: kimiConvId,
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: conversationMappings.clientChatId,
+        set: {
+          kimiConversationId: kimiConvId,
+          updatedAt: new Date(),
+        },
+      });
+  } catch (e) {
+    console.error('[dzeck.dev] DB write error:', e);
+  }
+}
 
 export async function action(args: ActionFunctionArgs) {
   return chatAction(args);
@@ -21,12 +62,14 @@ async function chatAction({ request }: ActionFunctionArgs) {
   }
 
   const stream = new SwitchableStream();
-  const kimiConvId = conversationId ? kimiConversationMap.get(conversationId) : undefined;
-  let activeConversationId = kimiConvId;
+  let kimiConvId: string | undefined;
 
   if (conversationId) {
+    kimiConvId = await getKimiConversationId(conversationId);
     console.log(`[dzeck.dev] Client chatId: ${conversationId} → Kimi convId: ${kimiConvId || 'new'}`);
   }
+
+  let activeConversationId = kimiConvId;
 
   try {
     const options: StreamingOptions = {
@@ -34,9 +77,9 @@ async function chatAction({ request }: ActionFunctionArgs) {
       conversationId: activeConversationId,
       onFinish: async ({ text: content, finishReason, conversationId: newConvId }) => {
         if (newConvId && conversationId) {
-          kimiConversationMap.set(conversationId, newConvId);
+          await storeKimiConversationId(conversationId, newConvId);
           activeConversationId = newConvId;
-          console.log(`[dzeck.dev] Stored mapping: chatId ${conversationId} → Kimi ${newConvId}`);
+          console.log(`[dzeck.dev] Stored mapping (DB): chatId ${conversationId} → Kimi ${newConvId}`);
         }
 
         if (finishReason !== 'length') {

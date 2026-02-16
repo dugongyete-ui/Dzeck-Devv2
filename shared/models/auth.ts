@@ -17,5 +17,13 @@ export const sessions = pgTable("sessions", {
   expire: timestamp("expire").notNull(),
 });
 
+export const conversationMappings = pgTable("conversation_mappings", {
+  clientChatId: text("client_chat_id").primaryKey(),
+  kimiConversationId: text("kimi_conversation_id").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
 export type User = typeof users.$inferSelect;
 export type UpsertUser = typeof users.$inferInsert;
+export type ConversationMapping = typeof conversationMappings.$inferSelect;
