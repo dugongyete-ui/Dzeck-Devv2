@@ -2,7 +2,7 @@ import { useStore } from '@nanostores/react';
 import type { Message } from 'ai';
 import { useChat } from 'ai/react';
 import { useAnimate } from 'framer-motion';
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { cssTransition, toast, ToastContainer } from 'react-toastify';
 import { useMessageParser, usePromptEnhancer, useShortcuts, useSnapScroll } from '~/lib/hooks';
 import { useChatHistory, chatId } from '~/lib/persistence';
@@ -73,14 +73,15 @@ export const ChatImpl = memo(({ initialMessages, storeMessageHistory }: ChatProp
   const autoFixTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   const { showChat } = useStore(chatStore);
+  const currentChatId = useStore(chatId);
 
   const [animationScope, animate] = useAnimate();
 
+  const chatBody = useMemo(() => ({ conversationId: currentChatId }), [currentChatId]);
+
   const { messages, isLoading, input, handleInputChange, setInput, stop, append } = useChat({
     api: '/api/chat',
-    body: {
-      conversationId: chatId.get(),
-    },
+    body: chatBody,
     onError: (error) => {
       logger.error('Request failed\n\n', error);
       
