@@ -25,8 +25,8 @@ export type StreamingOptions = {
   onFinish?: (params: { text: string; finishReason: string; conversationId?: string }) => void | Promise<void>;
 };
 
-const KIMI_API_URL = 'https://api-kimi--ngizvd1.replit.app/v1/messages';
-const KIMI_MODEL = 'kimi-k2-0905-preview';
+const KIMI_GEMINI_URL = 'https://api-kimi--ngizvd1.replit.app/v1beta/models/kimi-k2.5-thinking:streamGenerateContent';
+const KIMI_MODEL = 'kimi-k2.5-thinking';
 
 function detectExistingProject(messages: Messages): boolean {
   for (const msg of messages) {
@@ -78,9 +78,9 @@ CRITICAL REMINDER: You MUST respond using <boltArtifact> and <boltAction> tags f
 - ALWAYS respond in the same language the user uses (if Indonesian, respond in Indonesian).
 `;
 
-function buildMessagesPayload(messages: Messages): {
-  system: string;
-  messages: Array<{ role: string; content: string }>;
+function buildGeminiPayload(messages: Messages, conversationId?: string): {
+  url: string;
+  body: Record<string, any>;
   intent: ClassifiedIntent;
 } {
   const lastUserMessage = getLastUserMessage(messages);
@@ -101,7 +101,7 @@ function buildMessagesPayload(messages: Messages): {
 
   systemPrompt += ARTIFACT_REMINDER;
 
-  const apiMessages: Array<{ role: string; content: string }> = [];
+  const contents: Array<{ role: string; parts: Array<{ text: string }> }> = [];
 
   for (let i = 0; i < messages.length; i++) {
     const msg = messages[i];
@@ -116,50 +116,45 @@ function buildMessagesPayload(messages: Messages): {
       }
     }
 
-    apiMessages.push({
-      role: msg.role === 'user' ? 'user' : 'assistant',
-      content,
-    });
-  }
+    const role = msg.role === 'user' ? 'user' : 'model';
 
-  if (apiMessages.length === 0) {
-    apiMessages.push({ role: 'user', content: 'Hello' });
-  }
-
-  if (apiMessages[0].role === 'assistant') {
-    apiMessages.unshift({ role: 'user', content: 'Hello' });
-  }
-
-  const cleaned: Array<{ role: string; content: string }> = [];
-  for (const msg of apiMessages) {
-    if (cleaned.length > 0 && cleaned[cleaned.length - 1].role === msg.role) {
-      cleaned[cleaned.length - 1].content += '\n' + msg.content;
+    if (contents.length > 0 && contents[contents.length - 1].role === role) {
+      contents[contents.length - 1].parts[0].text += '\n' + content;
     } else {
-      cleaned.push({ ...msg });
+      contents.push({
+        role,
+        parts: [{ text: content }],
+      });
     }
   }
 
-  return { system: systemPrompt, messages: cleaned, intent };
+  if (contents.length === 0) {
+    contents.push({ role: 'user', parts: [{ text: 'Hello' }] });
+  }
+
+  if (contents[0].role === 'model') {
+    contents.unshift({ role: 'user', parts: [{ text: 'Hello' }] });
+  }
+
+  const body: Record<string, any> = {
+    contents,
+    systemInstruction: {
+      parts: [{ text: systemPrompt }],
+    },
+  };
+
+  if (conversationId) {
+    body.conversation_id = conversationId;
+  }
+
+  return { url: KIMI_GEMINI_URL, body, intent };
 }
 
 export async function streamText(messages: Messages, _env?: any, options?: StreamingOptions) {
-  const { system, messages: apiMessages, intent } = buildMessagesPayload(messages);
+  const { url, body, intent } = buildGeminiPayload(messages, options?.conversationId);
   const modeConfig = getModeConfig(intent);
 
   console.log(`[dzeck.dev] Mode: ${modeConfig.name} | Intent: ${intent.type} | Confidence: ${intent.confidence.toFixed(2)} | Tech: ${intent.context.mentionedTech.join(', ') || 'none'} | Files: ${intent.context.mentionedFiles.join(', ') || 'none'} | ConvID: ${options?.conversationId || 'new'}`);
-
-  const requestBody: Record<string, any> = {
-    model: KIMI_MODEL,
-    max_tokens: modeConfig.maxTokens || MAX_TOKENS,
-    system,
-    messages: apiMessages,
-    stream: true,
-  };
-
-  if (options?.conversationId) {
-    requestBody.conversation_id = options.conversationId;
-  }
-
 
   let response: Response;
   const MAX_RETRIES = 2;
@@ -168,14 +163,14 @@ export async function streamText(messages: Messages, _env?: any, options?: Strea
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     try {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 60000);
+      const timeout = setTimeout(() => controller.abort(), 120000);
 
-      response = await fetch(KIMI_API_URL, {
+      response = await fetch(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(requestBody),
+        body: JSON.stringify(body),
         signal: controller.signal,
       });
 
@@ -195,7 +190,7 @@ export async function streamText(messages: Messages, _env?: any, options?: Strea
     } catch (fetchError) {
       const isAborted = fetchError instanceof Error && fetchError.name === 'AbortError';
       if (isAborted) {
-        lastError = new Error('API request timeout after 60 seconds');
+        lastError = new Error('API request timeout after 120 seconds');
       } else {
         lastError = new Error(`Failed to connect to Kimi API: ${fetchError}`);
       }
@@ -238,31 +233,78 @@ export async function streamText(messages: Messages, _env?: any, options?: Strea
           buffer = lines.pop() || '';
 
           for (const line of lines) {
-            if (line.startsWith('data: ')) {
-              const jsonStr = line.slice(6).trim();
-              if (!jsonStr || jsonStr === '[DONE]') continue;
+            const trimmed = line.trim();
+            if (!trimmed) continue;
 
-              try {
-                const event = JSON.parse(jsonStr);
+            let jsonStr = trimmed;
+            if (trimmed.startsWith('data: ')) {
+              jsonStr = trimmed.slice(6).trim();
+            }
 
-                if (event.type === 'message_start' && event.message?.id) {
-                  capturedConversationId = event.message.id;
-                  console.log(`[dzeck.dev] Captured conversation ID: ${capturedConversationId}`);
-                } else if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
-                  const text = event.delta.text;
-                  fullText += text;
-                  const formatted = `0:${JSON.stringify(text)}\n`;
-                  controller.enqueue(encoder.encode(formatted));
-                } else if (event.type === 'message_delta' && event.delta?.stop_reason) {
-                  stopReason = event.delta.stop_reason === 'max_tokens' ? 'length' : 'stop';
-                }
-              } catch (_parseErr) {
+            if (!jsonStr || jsonStr === '[DONE]') continue;
+
+            try {
+              const event = JSON.parse(jsonStr);
+
+              if (event.conversation_id && !capturedConversationId) {
+                capturedConversationId = event.conversation_id;
+                console.log(`[dzeck.dev] Captured conversation ID: ${capturedConversationId}`);
               }
+
+              if (event.candidates && Array.isArray(event.candidates)) {
+                for (const candidate of event.candidates) {
+                  if (candidate.content?.parts) {
+                    for (const part of candidate.content.parts) {
+                      if (part.text) {
+                        fullText += part.text;
+                        const formatted = `0:${JSON.stringify(part.text)}\n`;
+                        controller.enqueue(encoder.encode(formatted));
+                      }
+                    }
+                  }
+
+                  if (candidate.finishReason === 'STOP') {
+                    stopReason = 'stop';
+                  } else if (candidate.finishReason === 'MAX_TOKENS') {
+                    stopReason = 'length';
+                  }
+                }
+              }
+            } catch (_parseErr) {
+            }
+          }
+        }
+
+        if (buffer.trim()) {
+          let jsonStr = buffer.trim();
+          if (jsonStr.startsWith('data: ')) {
+            jsonStr = jsonStr.slice(6).trim();
+          }
+          if (jsonStr && jsonStr !== '[DONE]') {
+            try {
+              const event = JSON.parse(jsonStr);
+              if (event.conversation_id && !capturedConversationId) {
+                capturedConversationId = event.conversation_id;
+              }
+              if (event.candidates) {
+                for (const candidate of event.candidates) {
+                  if (candidate.content?.parts) {
+                    for (const part of candidate.content.parts) {
+                      if (part.text) {
+                        fullText += part.text;
+                        const formatted = `0:${JSON.stringify(part.text)}\n`;
+                        controller.enqueue(encoder.encode(formatted));
+                      }
+                    }
+                  }
+                }
+              }
+            } catch (_e) {
             }
           }
         }
       } catch (err) {
-        console.error('Stream reading error:', err);
+        console.error('[dzeck.dev] Stream reading error:', err);
       } finally {
         const securityCheck = checkOutputSecurity(fullText);
         if (securityCheck.warnings.length > 0) {
@@ -270,8 +312,11 @@ export async function streamText(messages: Messages, _env?: any, options?: Strea
         }
 
         if (capturedConversationId) {
-          const cidEvent = `g:${JSON.stringify({ conversationId: capturedConversationId })}\n`;
-          controller.enqueue(encoder.encode(cidEvent));
+          try {
+            const cidEvent = `g:${JSON.stringify({ conversationId: capturedConversationId })}\n`;
+            controller.enqueue(encoder.encode(cidEvent));
+          } catch (_e) {
+          }
         }
 
         controller.close();

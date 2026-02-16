@@ -2,6 +2,7 @@ export default class SwitchableStream extends TransformStream {
   private _controller: TransformStreamDefaultController | null = null;
   private _currentReader: ReadableStreamDefaultReader | null = null;
   private _switches = 0;
+  private _closed = false;
 
   constructor() {
     let controllerRef: TransformStreamDefaultController | undefined;
@@ -20,8 +21,15 @@ export default class SwitchableStream extends TransformStream {
   }
 
   async switchSource(newStream: ReadableStream) {
+    if (this._closed) {
+      return;
+    }
+
     if (this._currentReader) {
-      await this._currentReader.cancel();
+      try {
+        await this._currentReader.cancel();
+      } catch (_e) {
+      }
     }
 
     this._currentReader = newStream.getReader();
@@ -32,8 +40,8 @@ export default class SwitchableStream extends TransformStream {
   }
 
   private async _pumpStream() {
-    if (!this._currentReader || !this._controller) {
-      throw new Error('Stream is not properly initialized');
+    if (!this._currentReader || !this._controller || this._closed) {
+      return;
     }
 
     try {
@@ -44,20 +52,41 @@ export default class SwitchableStream extends TransformStream {
           break;
         }
 
-        this._controller.enqueue(value);
+        if (this._closed) {
+          break;
+        }
+
+        try {
+          this._controller.enqueue(value);
+        } catch (_enqueueError) {
+          break;
+        }
       }
-    } catch (error) {
-      console.log(error);
-      this._controller.error(error);
+    } catch (error: any) {
+      if (!this._closed && error?.code !== 'ERR_INVALID_STATE') {
+        console.log('[SwitchableStream] Pump error:', error?.message || error);
+      }
     }
   }
 
   close() {
-    if (this._currentReader) {
-      this._currentReader.cancel();
+    if (this._closed) {
+      return;
     }
 
-    this._controller?.terminate();
+    this._closed = true;
+
+    if (this._currentReader) {
+      try {
+        this._currentReader.cancel();
+      } catch (_e) {
+      }
+    }
+
+    try {
+      this._controller?.terminate();
+    } catch (_e) {
+    }
   }
 
   get switches() {
