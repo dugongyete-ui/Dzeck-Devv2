@@ -3,7 +3,7 @@
 ## Overview
 dzeck.dev is a Bolt.new-style AI coding assistant web application. Users describe what they want to build in natural language, and the AI generates complete, working applications inside a WebContainer environment with live code editing, terminal, and preview. The app features a modern landing page for non-authenticated users and a full IDE-like workspace for authenticated users.
 
-**Current State**: MVP functional - Landing page, Auth (Replit OpenID Connect), AI chat with code generation, WebContainer runtime, live preview, user profile page.
+**Current State**: MVP functional - Landing page, Auth (Replit OpenID Connect), AI chat with code generation, WebContainer runtime, live preview, user profile page. Conversation continuation via server-side mapping implemented.
 
 ## Tech Stack
 - **Framework**: Remix v2 + Vite (React 18)
@@ -49,7 +49,7 @@ dzeck.dev is a Bolt.new-style AI coding assistant web application. Users describ
 │   │   ├── _index.tsx            # Home (Landing or Chat based on auth)
 │   │   ├── profile.tsx           # User profile page
 │   │   ├── chat.$id.tsx          # Chat by ID
-│   │   ├── api.chat.ts           # Chat API endpoint
+│   │   ├── api.chat.ts           # Chat API endpoint (with conversation ID mapping)
 │   │   └── api.enhancer.ts       # Prompt enhancer API
 │   ├── styles/                   # SCSS styles
 │   └── utils/                    # Utilities
@@ -88,6 +88,15 @@ dzeck.dev is a Bolt.new-style AI coding assistant web application. Users describ
 14. **Theme System** - Light/dark mode with system detection
 15. **Landing Page** - Modern SEO-friendly homepage for non-authenticated users
 
+### Conversation ID Flow (Server-Side Mapping)
+1. Client sends `conversationId` (IndexedDB chatId) in each request body
+2. `api.chat.ts` maintains a `kimiConversationMap` (Map<clientChatId, kimiConvId>)
+3. On first request, no Kimi conversation ID exists → sends to proxy without it
+4. `stream-text.ts` captures the conversation ID from the `message_start` SSE event
+5. `onFinish` callback stores the mapping: clientChatId → kimiConvId
+6. Subsequent requests for the same chat use the mapped Kimi conversation ID
+7. **NOTE**: The API proxy currently does NOT pass `conversation_id` through to Kimi's backend. This means each request is treated as a new conversation by Kimi. The full message history is sent each time as a workaround.
+
 ### Auth Flow (Multi-User)
 1. User clicks "Masuk" or "Mulai Sekarang" on landing page
 2. Redirects to `/api/login` → Replit OIDC authorization
@@ -99,9 +108,12 @@ dzeck.dev is a Bolt.new-style AI coding assistant web application. Users describ
 
 ### API Configuration
 - **Endpoint**: `https://api-kimi--ngizvd1.replit.app/v1/messages`
+- **Proxy Repository**: https://github.com/dugongyete-ui/ApiAi-Kimi
 - **Model**: `kimi-k2-0905-preview`
 - **Max Tokens**: 8192
 - **Retry Logic**: 2 retries with exponential backoff (1s, 2s)
+- **Proxy Architecture**: Express server with Claude-format adapter → Kimi Connect RPC V2 API
+- **Proxy Limitation**: `conversation_id` is accepted in request body but NOT forwarded to Kimi's createCompletionStreamV2. The `claude-adapter.ts` and `claude.ts` route need updating to pass this through.
 
 ## Database Schema
 - **users**: id (serial PK), username (unique), email, first_name, last_name, profile_image_url, created_at, updated_at
@@ -119,7 +131,7 @@ dzeck.dev is a Bolt.new-style AI coding assistant web application. Users describ
 ./setup.sh
 
 # Start development server
-npx tsx server/index.ts
+node_modules/.bin/tsx server/index.ts
 ```
 
 ## Routes
@@ -136,11 +148,14 @@ npx tsx server/index.ts
 | `/api/enhancer` | Prompt enhancer API |
 
 ## Recent Changes (Feb 16, 2026) - Latest Session
-- **FIXED: Tombol Kirim Tidak Muncul** - SendButton sekarang selalu terrender (tidak pakai AnimatePresence yang delay). Ditambahkan fallback `onInput` handler untuk sinkronisasi input pada mobile saat hydration lambat. Jika user ketik tapi React belum sync, tombol tetap bisa mengirim dengan membaca DOM textarea langsung.
+- **FIXED: Conversation ID Stale Body** - `chatId` di `useChat` body sekarang menggunakan `useStore(chatId)` + `useMemo` sehingga selalu reaktif dan mengikuti perubahan chatId. Sebelumnya `chatId.get()` dievaluasi sekali saat mount, menyebabkan body selalu mengirim undefined.
+- **FIXED: App Startup Stuck** - Workflow diperbaiki dari `npx tsx` (yang perlu konfirmasi install) ke `node_modules/.bin/tsx` langsung.
+- **FIXED: Preview 504 Errors** - Vite optimization cache di-clear untuk mengatasi "Outdated Optimize Dep" errors.
+- **FIXED: Tombol Kirim Tidak Muncul** - SendButton sekarang selalu terrender (tidak pakai AnimatePresence yang delay). Ditambahkan fallback `onInput` handler untuk sinkronisasi input pada mobile saat hydration lambat.
 - **FIXED: Action Status Stuck (npm install/dev tidak terceklis)** - `computed` store di Artifact.tsx dibuat ulang setiap render, menyebabkan subscription hilang dan status tidak update. Diperbaiki dengan `useMemo` agar computed store stabil dan status update real-time.
-- **FIXED: Percakapan Membuat Chat Baru di Kimi** - Sistem mengirim `conversation_id` dari IndexedDB (angka "1","2") yang tidak valid untuk Kimi, sehingga Kimi selalu membuat chat baru. Dihapus pengiriman `conversation_id` karena seluruh message history sudah dikirim setiap request.
-- **FIXED: Riwayat Chat Klik ke Home** - Bug stale closure di `useChatHistory`: `urlId` menggunakan useState yang tertangkap closure lama, sehingga urlId tidak tersimpan ke IndexedDB. Diperbaiki dengan `useRef` untuk urlId dan `useCallback` untuk `storeMessageHistory` agar selalu baca nilai terbaru.
-- **FIXED: npm install Diulang Terus** - System prompt AI diupdate dengan aturan baru: jika npm install sudah dijalankan, hanya install package baru saja (`npm install new-pkg`), jangan re-run full npm install atau npm run dev.
+- **FIXED: Percakapan Membuat Chat Baru di Kimi** - Sistem mengirim `conversation_id` dari IndexedDB (angka "1","2") yang tidak valid untuk Kimi, sehingga Kimi selalu membuat chat baru. Diimplementasi server-side mapping dengan `kimiConversationMap`.
+- **FIXED: Riwayat Chat Klik ke Home** - Bug stale closure di `useChatHistory`: `urlId` menggunakan useState yang tertangkap closure lama. Diperbaiki dengan `useRef` + `useCallback`.
+- **FIXED: npm install Diulang Terus** - System prompt AI diupdate dengan aturan baru.
 
 ## Previous Changes (Feb 16, 2026)
 - **FIXED: AI Not Generating Artifacts** - Strengthened system prompt with ARTIFACT_REMINDER appended to every request.
@@ -161,16 +176,26 @@ npx tsx server/index.ts
 - Uses Replit Auth for authentication (no custom forms)
 - Multi-user system (any Replit user can log in)
 
+## Known Issues & Limitations
+1. **API Proxy tidak meneruskan conversation_id** - Proxy di `api-kimi--ngizvd1.replit.app` menerima `conversation_id` tapi tidak meneruskannya ke Kimi backend. File yang perlu diupdate di proxy repo:
+   - `src/api/routes/claude.ts` - perlu extract `conversation_id` dari request body
+   - `src/api/controllers/claude-adapter.ts` - perlu terima dan teruskan `convId` parameter
+   - `src/api/controllers/claude-adapter.ts` - `convertKimiStreamToClaude` perlu return chatId asli dari Kimi, bukan random UUID
+2. **Hydration mismatch warning** - React hydration warning muncul di development (tidak mempengaruhi fungsi)
+3. **In-memory conversation map** - `kimiConversationMap` di `api.chat.ts` hilang saat server restart. Perlu persistent storage jika ingin conversation mapping bertahan.
+
 ## Future Development Roadmap
-1. **Dashboard Enhancement**: Connect profile stats to real data (chat count, project count)
-2. **Template Library**: Pre-built templates users can start from
-3. **Export/Download**: Allow users to download generated projects as ZIP (already implemented in workbench)
-4. **Collaboration**: Multi-user editing on same project
-5. **Deployment**: One-click deploy for generated projects
-6. **Usage Tracking**: Track AI usage per user
-7. **Rate Limiting**: Implement API rate limits per user
-8. **Custom Domains**: Allow users to deploy to custom domains
-9. **Mobile Optimization**: Further improve mobile IDE experience
-10. **Multi-model Support**: Add support for other AI models (Claude, GPT, etc.)
-11. **Project Persistence**: Save projects to database instead of just IndexedDB
-12. **User Settings**: Theme preferences, language preferences saved to DB
+1. **Fix API Proxy conversation_id** - Update proxy repo agar conversation_id diteruskan ke Kimi (prioritas tinggi)
+2. **Persistent Conversation Map** - Simpan kimiConversationMap ke database/Redis agar tidak hilang saat restart
+3. **Dashboard Enhancement**: Connect profile stats to real data (chat count, project count)
+4. **Template Library**: Pre-built templates users can start from
+5. **Export/Download**: Allow users to download generated projects as ZIP (already implemented in workbench)
+6. **Collaboration**: Multi-user editing on same project
+7. **Deployment**: One-click deploy for generated projects
+8. **Usage Tracking**: Track AI usage per user
+9. **Rate Limiting**: Implement API rate limits per user
+10. **Custom Domains**: Allow users to deploy to custom domains
+11. **Mobile Optimization**: Further improve mobile IDE experience
+12. **Multi-model Support**: Add support for other AI models (Claude, GPT, etc.)
+13. **Project Persistence**: Save projects to database instead of just IndexedDB
+14. **User Settings**: Theme preferences, language preferences saved to DB
