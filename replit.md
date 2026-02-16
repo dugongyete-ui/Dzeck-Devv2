@@ -130,6 +130,7 @@ dzeck.dev is a Bolt.new-style AI coding assistant web application. Users describ
 ## Database Schema
 - **users**: id (serial PK), username (unique), email, first_name, last_name, profile_image_url, created_at, updated_at
 - **session**: sid (PK), sess (json), expire (managed by connect-pg-simple)
+- **conversation_mappings**: client_chat_id (text PK), kimi_conversation_id (text), created_at, updated_at
 
 ## Environment Variables (Required)
 - `DATABASE_URL` - PostgreSQL connection string (auto-set by Replit)
@@ -160,11 +161,13 @@ node_modules/.bin/tsx server/index.ts
 | `/api/enhancer` | Prompt enhancer API |
 
 ## Recent Changes (Feb 16, 2026) - Latest Session
+- **IMPLEMENTED: Persistent Conversation Map** - `kimiConversationMap` dipindahkan dari in-memory Map ke tabel PostgreSQL `conversation_mappings`. Mapping chatId → kimiConvId sekarang bertahan saat server restart.
+- **FIXED: chatId Belum Ada Saat Pesan Pertama** - Ditambahkan `useEffect` di `Chat.client.tsx` untuk pre-generate chatId via `getNextId()` sebelum pesan pertama dikirim, memastikan `conversationId` selalu terkirim ke API.
 - **FIXED: ERR_INVALID_STATE Stream Error** - `SwitchableStream._pumpStream()` mencoba `enqueue()` setelah controller sudah ditutup. Ditambahkan `_closed` flag, safe try/catch di `enqueue()`, dan guard check di seluruh method.
-- **FIXED: Conversation Tidak Melanjutkan (Chat Baru Terus)** - Diganti dari endpoint Claude (`/v1/messages`) ke Gemini (`/v1beta/models/...:streamGenerateContent`) yang mendukung `conversation_id` di request body. Sekarang Kimi benar-benar melanjutkan konteks percakapan.
-- **FIXED: Build/Response Stuck** - Timeout ditingkatkan dari 60s ke 120s. Format parsing disesuaikan untuk Gemini SSE (candidates/parts). Buffer handling diperbaiki untuk memproses sisa data.
+- **FIXED: Conversation Tidak Melanjutkan (Chat Baru Terus)** - Diganti dari endpoint Claude (`/v1/messages`) ke Gemini (`/v1beta/models/...:streamGenerateContent`) yang mendukung `conversation_id` di request body.
+- **FIXED: Build/Response Stuck** - Timeout ditingkatkan dari 60s ke 120s. Format parsing disesuaikan untuk Gemini SSE (candidates/parts).
 - **UPGRADED: Model** - Dari `kimi-k2-0905-preview` ke `kimi-k2.5-thinking` (lebih baru, mendukung thinking).
-- **UPGRADED: Payload Format** - Dari Claude format (system + messages) ke Gemini format (contents + systemInstruction) untuk kompatibilitas penuh dengan conversation continuation.
+- **UPGRADED: Payload Format** - Dari Claude format ke Gemini format untuk kompatibilitas penuh dengan conversation continuation.
 
 ## Previous Changes (Feb 16, 2026)
 - **FIXED: Conversation ID Stale Body** - `chatId` di `useChat` body menggunakan `useStore(chatId)` + `useMemo`
@@ -190,13 +193,11 @@ node_modules/.bin/tsx server/index.ts
 - Multi-user system (any Replit user can log in)
 
 ## Known Issues & Limitations
-1. **In-memory conversation map** - `kimiConversationMap` di `api.chat.ts` hilang saat server restart. Perlu persistent storage (database/file) jika ingin conversation mapping bertahan.
-2. **Hydration mismatch warning** - React hydration warning muncul di development (tidak mempengaruhi fungsi)
-3. **Sass deprecation warnings** - `@import` rules deprecated di Dart Sass 3.0.0, perlu migrasi ke `@use`
+1. **Hydration mismatch warning** - React hydration warning muncul di development (tidak mempengaruhi fungsi)
+2. **Sass deprecation warnings** - `@import` rules deprecated di Dart Sass 3.0.0, perlu migrasi ke `@use`
 
 ## Future Development Roadmap
-1. **Persistent Conversation Map** - Simpan kimiConversationMap ke database agar tidak hilang saat restart (prioritas tinggi)
-2. **Sass Migration** - Migrasi `@import` ke `@use` untuk menghilangkan deprecation warnings
+1. **Sass Migration** - Migrasi `@import` ke `@use` untuk menghilangkan deprecation warnings
 3. **Dashboard Enhancement**: Connect profile stats to real data (chat count, project count)
 4. **Template Library**: Pre-built templates users can start from
 5. **Export/Download**: Allow users to download generated projects as ZIP (already implemented in workbench)
