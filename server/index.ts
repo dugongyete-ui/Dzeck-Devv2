@@ -22,6 +22,9 @@ async function startServer() {
         },
       },
       appType: "custom",
+      optimizeDeps: {
+        holdUntilCrawlEnd: false,
+      },
     })
   );
 
@@ -31,7 +34,7 @@ async function startServer() {
     viteDevServer.ssrLoadModule("virtual:remix/server-build") as any;
 
   app.all(
-    "{*path}",
+    "/{*path}",
     createRequestHandler({
       build,
       mode: "development",

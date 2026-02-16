@@ -52,7 +52,7 @@ export async function action(args: ActionFunctionArgs) {
 }
 
 async function chatAction({ request }: ActionFunctionArgs) {
-  const { messages, conversationId } = await request.json<{ messages: Messages; conversationId?: string }>();
+  const { messages, conversationId } = (await request.json()) as { messages: Messages; conversationId?: string };
 
   if (!messages || !Array.isArray(messages) || messages.length === 0) {
     return new Response(JSON.stringify({ error: 'Messages array is required' }), {
