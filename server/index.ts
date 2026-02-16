@@ -8,6 +8,9 @@ async function startServer() {
   await setupAuth(app);
   registerAuthRoutes(app);
 
+  app.get("/auth", (_req, res) => res.redirect("/api/login"));
+  app.get("/login", (_req, res) => res.redirect("/api/login"));
+
   const viteDevServer = await import("vite").then((vite) =>
     vite.createServer({
       server: {
