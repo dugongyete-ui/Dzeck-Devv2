@@ -7,5 +7,5 @@ if ((window as any).__remixContext && !(window as any).__remixContext.url) {
 }
 
 startTransition(() => {
-  hydrateRoot(document.getElementById('root')!, <RemixBrowser />);
+  hydrateRoot(document, <RemixBrowser />);
 });

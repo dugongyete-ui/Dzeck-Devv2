@@ -16,6 +16,26 @@ export default defineConfig((config) => {
     build: {
       target: 'esnext',
     },
+    optimizeDeps: {
+      include: [
+        'react', 'react-dom', 'react-dom/client',
+        '@remix-run/react', '@remix-run/node',
+        '@nanostores/react', 'nanostores',
+        'framer-motion', 'react-toastify',
+        'react-markdown', 'react-resizable-panels',
+        'ai/react', 'date-fns', 'diff', 'jszip',
+        'remix-utils/client-only',
+        '@radix-ui/react-dialog', '@radix-ui/react-dropdown-menu',
+        '@codemirror/autocomplete', '@codemirror/commands',
+        '@codemirror/language', '@codemirror/search',
+        '@codemirror/state', '@codemirror/view',
+        '@uiw/codemirror-theme-vscode',
+        '@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-web-links',
+        '@webcontainer/api',
+        'rehype-raw', 'rehype-sanitize', 'remark-gfm', 'unist-util-visit',
+        'shiki', 'istextorbinary',
+      ],
+    },
     plugins: [
       nodePolyfills({
         include: ['path', 'buffer'],
