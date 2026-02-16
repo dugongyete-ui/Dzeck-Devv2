@@ -160,7 +160,15 @@ node_modules/.bin/tsx server/index.ts
 | `/api/chat` | Chat API (POST) |
 | `/api/enhancer` | Prompt enhancer API |
 
-## Recent Changes (Feb 16, 2026) - Latest Session
+## Recent Changes (Feb 17, 2026) - Latest Session
+- **FIXED: Remix Package Version Mismatch** - Semua `@remix-run/*` packages diselaraskan ke v2.17.4 (sebelumnya mix v2.10.2 dan v2.17.4 menyebabkan type errors dan runtime issues)
+- **FIXED: Slow Dev Server Startup** - Ditambahkan `optimizeDeps.include` di vite.config.ts untuk pre-bundle 40+ dependencies, menghilangkan full page reload saat cold start
+- **FIXED: Hydration Mismatch Error** - entry.client.tsx diperbaiki dari `hydrateRoot(document.getElementById('root')!)` ke `hydrateRoot(document)` agar sesuai dengan Remix Layout pattern
+- **FIXED: TypeScript Errors di API Routes** - `request.json<T>()` diganti ke `(await request.json()) as T` karena Remix v2.17.4 tidak mendukung generic pada `json()`
+- **REMOVED: Unused Cloudflare Packages** - `@remix-run/cloudflare` dan `@remix-run/cloudflare-pages` dihapus (project berjalan di Express, bukan Cloudflare)
+- **OPTIMIZED: Vite Server Config** - Ditambahkan `optimizeDeps.holdUntilCrawlEnd: false` di server/index.ts untuk startup yang lebih cepat
+
+## Previous Changes (Feb 16, 2026)
 - **IMPLEMENTED: Persistent Conversation Map** - `kimiConversationMap` dipindahkan dari in-memory Map ke tabel PostgreSQL `conversation_mappings`. Mapping chatId → kimiConvId sekarang bertahan saat server restart.
 - **FIXED: chatId Belum Ada Saat Pesan Pertama** - Ditambahkan `useEffect` di `Chat.client.tsx` untuk pre-generate chatId via `getNextId()` sebelum pesan pertama dikirim, memastikan `conversationId` selalu terkirim ke API.
 - **FIXED: ERR_INVALID_STATE Stream Error** - `SwitchableStream._pumpStream()` mencoba `enqueue()` setelah controller sudah ditutup. Ditambahkan `_closed` flag, safe try/catch di `enqueue()`, dan guard check di seluruh method.
@@ -193,8 +201,11 @@ node_modules/.bin/tsx server/index.ts
 - Multi-user system (any Replit user can log in)
 
 ## Known Issues & Limitations
-1. **Hydration mismatch warning** - React hydration warning muncul di development (tidak mempengaruhi fungsi)
-2. **Sass deprecation warnings** - `@import` rules deprecated di Dart Sass 3.0.0, perlu migrasi ke `@use`
+1. **Sass deprecation warnings** - `@import` rules deprecated di Dart Sass 3.0.0, perlu migrasi ke `@use`
+2. **Express v5 peer dep warning** - `@remix-run/express` expects Express v4, project uses Express v5 (works fine at runtime)
+3. **Dead Cloudflare files** - `load-context.ts`, `functions/[[path]].ts`, `wrangler.toml`, `worker-configuration.d.ts`, `bindings.sh` masih ada tapi tidak dipakai (aman dihapus)
+4. **Hardcoded Kimi API URLs** - API endpoint hardcoded di source code, idealnya dipindah ke environment variable
+5. **project-memory.ts SSR risk** - `localStorage` access di constructor tanpa `.client.ts` suffix
 
 ## Future Development Roadmap
 1. **Sass Migration** - Migrasi `@import` ke `@use` untuk menghilangkan deprecation warnings
